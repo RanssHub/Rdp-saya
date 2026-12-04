@@ -1,0 +1,42 @@
+name: RDP
+on: workflow_dispatch
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Siapkan RDP
+        shell: pwsh
+        env:
+          RDP_USER: ${{ secrets.RDP_USER }}
+          RDP_PASS: ${{ secrets.RDP_PASS }}
+        run: |
+          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0
+          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+          $sec = ConvertTo-SecureString $env:RDP_PASS -AsPlainText -Force
+          New-LocalUser -Name $env:RDP_USER -Password $sec -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Administrators' -Member $env:RDP_USER
+          Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $env:RDP_USER
+      - name: Buka tunnel dan tulis host
+        shell: pwsh
+        env:
+          NGROK_TOKEN: ${{ secrets.NGROK_TOKEN }}
+        run: |
+          Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip -DestinationPath . -Force
+          ./ngrok config add-authtoken $env:NGROK_TOKEN
+          Start-Process ./ngrok -ArgumentList 'tcp','3389' -WindowStyle Hidden
+          Start-Sleep 12
+          $url = (Invoke-RestMethod http://127.0.0.1:4040/api/tunnels).tunnels[0].public_url -replace 'tcp://',''
+          "$env:GITHUB_RUN_ID|$url" | Set-Content rdp-host.txt
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add rdp-host.txt
+          git commit -m "rdp host"
+          git push
+      - name: Tahan sampai waktu habis
+        shell: pwsh
+        run: Start-Sleep -Seconds 21000
